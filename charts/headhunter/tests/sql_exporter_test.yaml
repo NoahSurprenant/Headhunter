@@ -25,12 +25,39 @@ tests:
           path: spec.template.spec.containers[0].env
           content: { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: headhunter-secrets, key: SA_PASSWORD } } }
         documentIndex: 1
-      - matchRegex: { path: "data['sql_exporter.yml']", pattern: 'collectors: \["mssql_standard","mssql_io_writes","mssql_query_stats"\]' }
+      - matchRegex: { path: "data['sql_exporter.yml']", pattern: 'collectors: \["mssql_standard","mssql_io_writes","mssql_io_reads","mssql_query_stats"\]' }
         documentIndex: 0
       - exists: { path: "data['mssql_io_writes.collector.yml']" }
         documentIndex: 0
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "collector_name: mssql_io_reads" }
+        documentIndex: 0
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "metric_name: mssql_io_file_reads\n" }
+        documentIndex: 0
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "metric_name: mssql_io_file_read_stall_seconds\n" }
+        documentIndex: 0
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "metric_name: mssql_io_file_read_bytes\n" }
+        documentIndex: 0
       - exists: { path: "data['mssql_query_stats.collector.yml']" }
         documentIndex: 0
+
+  # Reads per file (stall divided by reads is the read latency, which unlike the total stall doesn't
+  # grow with how much is read). The IO collectors' series name the server they came from, so a
+  # failover to another server starts series of their own rather than a jump or a reset, and keep
+  # database names whole (a cast to a 30-character varchar could make two alike and so duplicate
+  # series, failing the scrape).
+  - it: labels the IO collectors' series with the server and full database names
+    documentIndex: 0
+    set:
+      sqlExporter.enabled: true
+    asserts:
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "SERVERPROPERTY\\('ServerName'\\) AS nvarchar\\(128\\)\\) AS \\[server\\]" }
+      - matchRegex: { path: "data['mssql_io_writes.collector.yml']", pattern: "SERVERPROPERTY\\('ServerName'\\) AS nvarchar\\(128\\)\\) AS \\[server\\]" }
+      - matchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "key_labels:\n +- server\n +- db\n +- file_type\n" }
+      - matchRegex: { path: "data['mssql_io_writes.collector.yml']", pattern: "key_labels:\n +- server\n +- db\n +- file_type\n" }
+      - notMatchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "key_labels:\n +- db" }
+      - notMatchRegex: { path: "data['mssql_io_writes.collector.yml']", pattern: "key_labels:\n +- db" }
+      - notMatchRegex: { path: "data['mssql_io_reads.collector.yml']", pattern: "(?i)as varchar" }
+      - notMatchRegex: { path: "data['mssql_io_writes.collector.yml']", pattern: "(?i)as varchar" }
 
   - it: uses its own login when given one
     set:
