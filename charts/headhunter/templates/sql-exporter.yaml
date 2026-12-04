@@ -33,6 +33,8 @@ data:
     {{- .Files.Get "files/mssql_standard.collector.yml" | nindent 4 }}
   mssql_io_writes.collector.yml: |
     {{- .Files.Get "files/mssql_io_writes.collector.yml" | nindent 4 }}
+  mssql_io_reads.collector.yml: |
+    {{- .Files.Get "files/mssql_io_reads.collector.yml" | nindent 4 }}
   mssql_query_stats.collector.yml: |
     {{- .Files.Get "files/mssql_query_stats.collector.yml" | nindent 4 }}
   {{- end }}
@@ -67,7 +69,7 @@ spec:
         {{- end }}
       annotations:
         # Restart on a config change: the exporter reads it only at start.
-        checksum/config: {{ list (tpl (.Files.Get "files/sql_exporter.yml") .) (.Files.Get "files/mssql_standard.collector.yml") (.Files.Get "files/mssql_io_writes.collector.yml") (.Files.Get "files/mssql_query_stats.collector.yml") (.Files.Get "files/pg_standard.collector.yml") (.Files.Get "files/pg_activity.collector.yml") (.Files.Get "files/pg_query_stats.collector.yml") (.Files.Get "files/pg_storage.collector.yml") $x.extraCollectorFiles | toJson | sha256sum }}
+        checksum/config: {{ list (tpl (.Files.Get "files/sql_exporter.yml") .) (.Files.Get "files/mssql_standard.collector.yml") (.Files.Get "files/mssql_io_writes.collector.yml") (.Files.Get "files/mssql_io_reads.collector.yml") (.Files.Get "files/mssql_query_stats.collector.yml") (.Files.Get "files/pg_standard.collector.yml") (.Files.Get "files/pg_activity.collector.yml") (.Files.Get "files/pg_query_stats.collector.yml") (.Files.Get "files/pg_storage.collector.yml") $x.extraCollectorFiles | toJson | sha256sum }}
         {{- with $x.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

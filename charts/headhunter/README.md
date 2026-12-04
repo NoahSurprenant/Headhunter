@@ -11,8 +11,10 @@ things around it:
   is a working example. To move data from SQL Server, run `/app/convert` (see the repository readme).
 - **A migration Job** (`migrations`): applies the image's EF Core migrations, after backing up the
   database. It works the same way as GrifballWebApp's chart.
-- **sql-exporter** (`sqlExporter`): Prometheus metrics for SQL Server. It has two collectors:
+- **sql-exporter** (`sqlExporter`): Prometheus metrics for SQL Server. Its collectors:
   - server-wide statistics;
+  - writes and reads per server, database and file type, with their stall (latency per write and
+    per read);
   - the plan cache's top statements and wait types.
 - **NetworkPolicies** (`networkPolicy`), and a Kubernetes **Ingress** or Traefik **IngressRoute**.
 
