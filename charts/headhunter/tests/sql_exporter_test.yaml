@@ -90,6 +90,8 @@ tests:
   - it: takes an extra collector that clashes with nothing, and the other provider's names
     set:
       database.provider: Postgres
+      mssql.enabled: false
+      postgres.enabled: true
       sqlExporter: { enabled: true, extraCollectorFiles: { mine.collector.yml: "collector_name: mine", mssql_io_reads.collector.yml: "collector_name: mssql_io_reads" } }
     asserts:
       - equal: { path: "data['mine.collector.yml']", value: "collector_name: mine\n" }
