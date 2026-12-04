@@ -343,12 +343,16 @@ sqlExporter:
     key: ""
   # Empty: encrypt=true&TrustServerCertificate=true (SQL Server) or sslmode=prefer (PostgreSQL).
   dsnOptions: ""
-  # mssql_standard: server-wide (memory, I/O, connections...), sql_exporter's example kept byte-for-byte
-  # (CI compares it with upstream). mssql_io_writes: writes and write stall per database and file
-  # type. mssql_query_stats: the plan cache's top 20 statements per database and the top wait types.
-  # Empty: [mssql_standard, mssql_io_writes, mssql_query_stats], or [pg_standard] with provider Postgres.
+  # mssql_standard: server-wide (memory, I/O, connections...), sql_exporter's example with database names
+  # kept whole (CI compares it with upstream, that change applied). mssql_io_writes: writes and write stall per server, database and
+  # file type. mssql_io_reads: reads, read stall and bytes read the same way (stall divided by reads is
+  # the read latency, which unlike the total stall doesn't grow with how much is read).
+  # mssql_query_stats: the plan cache's top 20 statements per database and the top wait types.
+  # Empty: [mssql_standard, mssql_io_writes, mssql_io_reads, mssql_query_stats], or [pg_standard,
+  # pg_activity, pg_query_stats, pg_storage] with provider Postgres.
   collectors: []
-  # More collector files (name.collector.yml: content), beside the chart's.
+  # More collector files (name.collector.yml: content), beside the chart's. A file or collector_name
+  # the same as one of the provider's built-in collectors fails the render.
   extraCollectorFiles: {}
   port: 9399
   # A Prometheus Operator ServiceMonitor.

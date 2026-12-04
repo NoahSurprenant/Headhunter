@@ -121,7 +121,8 @@ grep -q '^mssql_query_executions_total{database="Headhunter"' <<<"$metrics" || f
 grep -q '^mssql_wait_seconds_total' <<<"$metrics" || fail "No wait metrics"
 grep -q '^mssql_page_life_expectancy_seconds' <<<"$metrics" || fail "No mssql_standard metrics"
 grep -q '^mssql_io_file_writes{' <<<"$metrics" || fail "No mssql_io_writes metrics"
-echo "All three collectors report."
+grep -q '^mssql_io_file_reads{' <<<"$metrics" || fail "No mssql_io_reads metrics"
+echo "All four collectors report."
 
 step "3. NetworkPolicies"
 probe() {
