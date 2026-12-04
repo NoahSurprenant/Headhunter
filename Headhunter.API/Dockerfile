@@ -1,7 +1,7 @@
 # See https://aka.ms/customizecontainer to learn how to customize your debug container and how Visual Studio uses this Dockerfile to build your images for faster debugging.
 
 # This stage is used when running from VS in fast mode (Default for Debug configuration)
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-alpine AS base
+FROM mcr.microsoft.com/dotnet/aspnet:11.0-alpine AS base
 
 # postgresql-client: psql and pg_dump, for the chart's migration steps on PostgreSQL.
 RUN apk add --no-cache icu-libs postgresql-client
@@ -16,7 +16,7 @@ EXPOSE 8081
 
 
 # This stage is used to build the service project
-FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0-alpine AS build
 ARG BUILD_CONFIGURATION=Release
 # The commit, for service.version in telemetry (.git is not in the build context).
 ARG SOURCE_REVISION=
@@ -49,7 +49,7 @@ RUN dotnet publish "../Headhunter.CSVDump/Headhunter.CSVDump.csproj" -c $BUILD_C
 # ConnectionStrings__Headhunter set. Framework-dependent: it uses the .NET runtime in the base image.
 # Building it creates the design-time context, which wants a connection string: a dummy.
 FROM build AS migrations
-RUN dotnet tool install --global dotnet-ef --version 10.0.14
+RUN dotnet tool install --global dotnet-ef --version 11.0.0
 ENV PATH="$PATH:/root/.dotnet/tools"
 ENV ConnectionStrings__Headhunter="Server=unused;Database=unused"
 WORKDIR /src
