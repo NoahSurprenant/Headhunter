@@ -214,6 +214,21 @@
       "matchCurrentVersion": "/-/",
       "ignoreUnstable": false,
       "respectLatest": false
+    },
+    {
+      "description": "PostgreSQL majors (the chart's image) get their own PR: a new major can't read the old one's data without a dump and restore",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres",
+        "docker.io/library/postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "PostgreSQL major",
+      "groupSlug": "postgres-major"
     }
   ]
 }
