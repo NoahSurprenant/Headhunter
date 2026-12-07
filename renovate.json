@@ -5,6 +5,7 @@
     "helpers:pinGitHubActionDigestsToSemver",
     ":enableVulnerabilityAlerts"
   ],
+  "npmrc": "allow-remote=all",
   "schedule": [
     "* 0-5 1 * *"
   ],
@@ -65,7 +66,16 @@
       "description": "Packages tied to the .NET version: keep minors in the big PR but split majors out",
       "matchPackageNames": [
         "Microsoft.AspNetCore.**",
+        "Microsoft.EntityFrameworkCore",
         "Microsoft.EntityFrameworkCore.**",
+        "Npgsql",
+        "Npgsql.**",
+        "Serilog.AspNetCore",
+        "Serilog.Extensions.Logging",
+        "AspNet.Security.OAuth.**",
+        "EFCore.NamingConventions",
+        "Microsoft.Data.Sqlite",
+        "Microsoft.Data.Sqlite.**",
         "Microsoft.Extensions.**",
         "Serilog.Extensions.Hosting",
         "Serilog.Settings.Configuration",
@@ -147,10 +157,19 @@
       "enabled": false
     },
     {
-      "description": ".NET majors get their own PR, the projects' TargetFramework (net10.0) with them (customManagers). The Serilog hosting/configuration bridges are versioned with .NET; dotnet-ef must match EF Core; dotnet-sdk is global.json's SDK",
+      "description": ".NET majors get their own PR, the projects' TargetFramework (net10.0) with them (customManagers). The Serilog hosting/configuration bridges are versioned with .NET; dotnet-ef must match EF Core; the Postgres EF Core provider (and Npgsql.OpenTelemetry) releases one major per EF Core major; dotnet-sdk is global.json's SDK",
       "matchPackageNames": [
         "Microsoft.AspNetCore.**",
+        "Microsoft.EntityFrameworkCore",
         "Microsoft.EntityFrameworkCore.**",
+        "Npgsql",
+        "Npgsql.**",
+        "Serilog.AspNetCore",
+        "Serilog.Extensions.Logging",
+        "AspNet.Security.OAuth.**",
+        "EFCore.NamingConventions",
+        "Microsoft.Data.Sqlite",
+        "Microsoft.Data.Sqlite.**",
         "Microsoft.Extensions.**",
         "Serilog.Extensions.Hosting",
         "Serilog.Settings.Configuration",
@@ -195,6 +214,21 @@
       "matchCurrentVersion": "/-/",
       "ignoreUnstable": false,
       "respectLatest": false
+    },
+    {
+      "description": "PostgreSQL majors (the chart's image) get their own PR: a new major can't read the old one's data without a dump and restore",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres",
+        "docker.io/library/postgres"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "PostgreSQL major",
+      "groupSlug": "postgres-major"
     }
   ]
 }
