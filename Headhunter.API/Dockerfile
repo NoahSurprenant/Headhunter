@@ -79,7 +79,7 @@ RUN dotnet ef migrations list --no-connect --prefix-output \
 
 # sqlcmd (Microsoft's go-sqlcmd), for the migration Job's checks and backup and the app's wait for it.
 # One static binary, pinned by checksum: a new version needs the checksum updated.
-FROM alpine:3.24 AS sqlcmd
+FROM alpine:3.25 AS sqlcmd
 ARG SQLCMD_VERSION=v1.10.0
 RUN wget -q -O /tmp/sqlcmd.tar.bz2 \
       "https://github.com/microsoft/go-sqlcmd/releases/download/$SQLCMD_VERSION/sqlcmd-linux-amd64.tar.bz2" \

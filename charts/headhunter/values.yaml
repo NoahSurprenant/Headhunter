@@ -252,7 +252,7 @@ postgres:
     repository: docker.io/library/postgres
     # Pinned by digest so a restart can't upgrade PostgreSQL: a major version needs a dump and restore. 18 or
     # later: the app's case-insensitive collation is nondeterministic, and LIKE on it needs 18.
-    tag: 18@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+    tag: 18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     digest: ""
     pullPolicy: IfNotPresent
   # The administrator's password (the user is database.user, postgres unless set). secretName empty: secret.name.
@@ -332,7 +332,7 @@ sqlExporter:
   enabled: false
   image:
     repository: docker.io/burningalchemist/sql_exporter
-    tag: 0.24.12@sha256:528d46d6f6ce3a6f13aaebee39c71220446547c0671218635f42e11d8bce33e3
+    tag: 0.25.0@sha256:1f97b7fb15e139eeb4e0d2d32b015dce0957e9d4a70868e1646b92051c1054ff
     digest: ""
     pullPolicy: IfNotPresent
   # The login. Empty: database.user and its password. It needs VIEW SERVER STATE and VIEW ANY
