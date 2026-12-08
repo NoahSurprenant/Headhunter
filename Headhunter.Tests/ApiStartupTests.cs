@@ -20,7 +20,7 @@ public class ApiStartupTests
         var paths = root.GetProperty("paths");
         Assert.Multiple(() =>
         {
-            // ASP.NET Core 10 emits OpenAPI 3.1 by default (3.0 on .NET 9).
+            // Pinned in Program: NSwag's Swagger UI can't render 3.2, ASP.NET Core 11's default.
             Assert.That(root.GetProperty("openapi").GetString(), Does.StartWith("3.1"));
             Assert.That(paths.TryGetProperty("/Api/Voters", out _), Is.True, "POST /Api/Voters missing");
             Assert.That(paths.TryGetProperty("/Api/Voter/{id}", out _), Is.True, "GET /Api/Voter/{id} missing");
