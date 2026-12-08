@@ -52,6 +52,10 @@ jobs:
           helm plugin install https://github.com/helm-unittest/helm-unittest $verify
           helm unittest "$CHART"
 
+      # The end-to-end run reads SQL Server only.
+      - name: sql-exporter reads PostgreSQL
+        run: ${{ env.CHART }}/e2e/sql-exporter-postgres.sh
+
       # files/mssql_standard.collector.yml is sql_exporter's examples/mssql (neither its binary nor its
       # image ships it) with one documented change: a header saying so, and mssql_io_stall's database
       # name kept whole (upstream casts it to varchar(30), so alike names give duplicate series and fail
