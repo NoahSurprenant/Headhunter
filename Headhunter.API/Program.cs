@@ -74,10 +74,7 @@ public class Program
             if (app.Environment.IsDevelopment())
             {
                 app.MapOpenApi();
-                app.UseSwaggerUi(options =>
-                {
-                    options.DocumentPath = "openapi/v1.json";
-                });
+                app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Headhunter"));
             }
 
             app.UseRouting();
