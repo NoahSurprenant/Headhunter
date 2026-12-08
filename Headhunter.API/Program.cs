@@ -31,9 +31,7 @@ public class Program
             builder.Services.Configure<SearchOptions>(builder.Configuration.GetSection("Search"));
             // The globe's cluster grids (ApiController.Area), counted in entries.
             builder.Services.AddMemoryCache(o => o.SizeLimit = 500);
-            // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
-            // 3.1, not .NET 11's default of 3.2: the Swagger UI NSwag bundles renders 3.0 and 3.1 only.
-            builder.Services.AddOpenApi(o => o.OpenApiVersion = Microsoft.OpenApi.OpenApiSpecVersion.OpenApi3_1);
+            builder.Services.AddSwaggerGen(o => o.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo { Title = "Headhunter", Version = "v1" }));
 
             builder.Services.AddDbContextFactory<HeadhunterContext>(options =>
             {
@@ -74,11 +72,8 @@ public class Program
             // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
             {
-                app.MapOpenApi();
-                app.UseSwaggerUi(options =>
-                {
-                    options.DocumentPath = "openapi/v1.json";
-                });
+                app.UseSwagger();
+                app.UseSwaggerUI();
             }
 
             app.UseRouting();
