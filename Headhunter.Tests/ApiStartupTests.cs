@@ -20,8 +20,7 @@ public class ApiStartupTests
         var paths = root.GetProperty("paths");
         Assert.Multiple(() =>
         {
-            // ASP.NET Core 10 emits OpenAPI 3.1 by default (3.0 on .NET 9).
-            Assert.That(root.GetProperty("openapi").GetString(), Does.StartWith("3.1"));
+            Assert.That(root.GetProperty("openapi").GetString(), Does.StartWith("3.2"));
             Assert.That(paths.TryGetProperty("/Api/Voters", out _), Is.True, "POST /Api/Voters missing");
             Assert.That(paths.TryGetProperty("/Api/Voter/{id}", out _), Is.True, "GET /Api/Voter/{id} missing");
             Assert.That(paths.TryGetProperty("/Api/Area", out _), Is.True, "GET /Api/Area missing");
@@ -29,20 +28,18 @@ public class ApiStartupTests
     }
 
     [Test]
-    public async Task Development_NSwagUiPointsAtTheOpenApiDocument()
+    public async Task Development_SwaggerUiPointsAtTheOpenApiDocument()
     {
         await using var factory = new HeadhunterApiFactory("Development");
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        using var client = factory.CreateClient();
 
-        // NSwag redirects /swagger to its UI with the document URL in the query string.
-        using var redirect = await client.GetAsync("/swagger");
         using var ui = await client.GetAsync("/swagger/index.html");
+        var script = await client.GetStringAsync("/swagger/index.js");
 
         Assert.Multiple(() =>
         {
-            Assert.That(redirect.StatusCode, Is.EqualTo(HttpStatusCode.Redirect));
-            Assert.That(Uri.UnescapeDataString(redirect.Headers.Location?.ToString() ?? ""), Does.Contain("openapi/v1.json"));
             Assert.That(ui.StatusCode, Is.EqualTo(HttpStatusCode.OK));
+            Assert.That(script, Does.Contain("/openapi/v1.json"));
         });
     }
 
