@@ -31,7 +31,8 @@ public class Program
             builder.Services.Configure<SearchOptions>(builder.Configuration.GetSection("Search"));
             // The globe's cluster grids (ApiController.Area), counted in entries.
             builder.Services.AddMemoryCache(o => o.SizeLimit = 500);
-            builder.Services.AddSwaggerGen(o => o.SwaggerDoc("v1", new Microsoft.OpenApi.OpenApiInfo { Title = "Headhunter", Version = "v1" }));
+            // Learn more about configuring OpenAPI at https://aka.ms/aspnet/openapi
+            builder.Services.AddOpenApi();
 
             builder.Services.AddDbContextFactory<HeadhunterContext>(options =>
             {
@@ -72,8 +73,8 @@ public class Program
             // Configure the HTTP request pipeline.
             if (app.Environment.IsDevelopment())
             {
-                app.UseSwagger();
-                app.UseSwaggerUI();
+                app.MapOpenApi();
+                app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "Headhunter"));
             }
 
             app.UseRouting();

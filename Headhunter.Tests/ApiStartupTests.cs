@@ -12,7 +12,7 @@ public class ApiStartupTests
         await using var factory = new HeadhunterApiFactory("Development");
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/swagger/v1/swagger.json");
+        using var response = await client.GetAsync("/openapi/v1.json");
 
         Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.OK));
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -20,7 +20,7 @@ public class ApiStartupTests
         var paths = root.GetProperty("paths");
         Assert.Multiple(() =>
         {
-            Assert.That(root.GetProperty("openapi").GetString(), Does.StartWith("3.0"));
+            Assert.That(root.GetProperty("openapi").GetString(), Does.StartWith("3.2"));
             Assert.That(paths.TryGetProperty("/Api/Voters", out _), Is.True, "POST /Api/Voters missing");
             Assert.That(paths.TryGetProperty("/Api/Voter/{id}", out _), Is.True, "GET /Api/Voter/{id} missing");
             Assert.That(paths.TryGetProperty("/Api/Area", out _), Is.True, "GET /Api/Area missing");
@@ -39,7 +39,7 @@ public class ApiStartupTests
         Assert.Multiple(() =>
         {
             Assert.That(ui.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-            Assert.That(script, Does.Contain("v1/swagger.json"));
+            Assert.That(script, Does.Contain("/openapi/v1.json"));
         });
     }
 
@@ -49,7 +49,7 @@ public class ApiStartupTests
         await using var factory = new HeadhunterApiFactory("Production");
         using var client = factory.CreateClient();
 
-        using var response = await client.GetAsync("/swagger/v1/swagger.json");
+        using var response = await client.GetAsync("/openapi/v1.json");
 
         // Production maps a SPA fallback, so the document must not come back as JSON.
         Assert.That(response.Content.Headers.ContentType?.MediaType, Is.Not.EqualTo("application/json"));
