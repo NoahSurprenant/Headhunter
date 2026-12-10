@@ -9,6 +9,12 @@
   "schedule": [
     "* 0-5 1 * *"
   ],
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "* 0-5 1 * *"
+    ]
+  },
   "customManagers": [
     {
       "description": "The dotnet-ef tool the image uses to build the migrations bundle (Headhunter.API/Dockerfile). semver versioning, because NuGet versioning reads a bare 10.0.0 as the range >= 10.0.0 and never offers an update. As GrifballWebApp's renovate.json",
@@ -221,6 +227,13 @@
       ],
       "groupName": "PostgreSQL major",
       "groupSlug": "postgres-major"
+    },
+    {
+      "description": "The lock file refresh goes first: Renovate sorts it last, so the hourly PR limit would use up the monthly window before it",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "prPriority": 1
     }
   ]
 }
