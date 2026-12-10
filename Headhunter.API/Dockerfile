@@ -87,7 +87,7 @@ RUN wget -q -O /tmp/sqlcmd.tar.bz2 \
  && tar -xjf /tmp/sqlcmd.tar.bz2 -C /usr/local/bin sqlcmd
 
 # This stage is used to build the client project
-FROM node:26.14.0-alpine AS angular
+FROM node:26.15.0-alpine AS angular
 WORKDIR /usr/angular
 COPY Headhunter.Client/package.json ./
 COPY Headhunter.Client/package-lock.json ./
