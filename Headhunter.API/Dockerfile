@@ -49,7 +49,7 @@ RUN dotnet publish "../Headhunter.CSVDump/Headhunter.CSVDump.csproj" -c $BUILD_C
 # ConnectionStrings__Headhunter set. Framework-dependent: it uses the .NET runtime in the base image.
 # Building it creates the design-time context, which wants a connection string: a dummy.
 FROM build AS migrations
-RUN dotnet tool install --global dotnet-ef --version 11.0.0
+RUN dotnet tool install --global dotnet-ef --version 11.0.1
 ENV PATH="$PATH:/root/.dotnet/tools"
 ENV ConnectionStrings__Headhunter="Server=unused;Database=unused"
 WORKDIR /src
