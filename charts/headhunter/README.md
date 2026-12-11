@@ -60,33 +60,42 @@ So the migrations always match the app. The Job's steps:
 4. **migrate:** runs the bundle, or does nothing when nothing is pending. Then, with
    `database.recoveryModel`, it sets the database's recovery model if it differs.
 
-The Job doesn't retry (`backoffLimit: 0`): a step's own failure fails it at once. Its name carries a hash of its pod
-spec and the release revision, so a new image or new settings make a new Job.
+The Job doesn't retry a failure (`backoffLimit: 0`): a step's own failure fails it at once. Its name carries a hash of
+its pod spec and the release revision, so a new image or new settings make a new Job.
 
 **Waiting for the database.** A database that isn't up yet isn't a failure. The wait has two clocks
 (`files/wait-for-database.sh`, tested by `tests/wait-for-database/run.sh`):
 
-- **Unreachable or still starting** (connection refused or timed out - its pod not scheduled yet, or scaled to zero -
-  PostgreSQL "starting up" / "not yet accepting connections" / "in recovery mode", SQL Server Msg 904/922/952/983 or
-  `RECOVERING`): it waits up to `activeDeadlineSeconds - workSeconds - 300` (82500 s, almost 23 hours, by default).
+- **Unreachable or still starting** (connection refused or timed out, host or network unreachable - its pod not
+  scheduled yet, or scaled to zero - PostgreSQL "starting up" / "not yet accepting connections" / "in recovery mode" /
+  "too many clients", SQL Server Msg 904/922/952/983, `RECOVERING` or "script upgrade mode" after an image update): it
+  waits up to `activeDeadlineSeconds - workSeconds - 300` (82500 s, almost 23 hours, by default).
 - **Errors waiting can't cure** (login or password authentication failed, `pg_hba.conf`, certificate errors, "does not
   exist", `SUSPECT`/`OFFLINE`/`RESTORING`, an external `database.host` that doesn't resolve, any error it doesn't
   recognise): it gives up, saying why, once one has lasted `waitSeconds` (300 s) in a row. The chart's own server's name
   not resolving only means its Service isn't there yet, so that is waited for.
 
-It logs `Still waiting after <n>m: <why>` every 5 minutes, and ends itself with `Giving up after ...: <why>` before
-the Job's deadline, so the failed pod and its log stay.
+It logs `Still waiting after <n>m: <why>` on the first failed try and then every 5 minutes, and ends itself with
+`Giving up after ...: <why>` before the pod's deadline, so the failed pod and its log stay. The app's
+`wait-for-migrations` and the scheduled backup wait with the same functions, `waitSeconds` in all.
 
 **Time limits.** The steps after the wait (configure, check-pending, backup, migrate) have `migrations.workSeconds`
 (3600 s) together, from when the database answers; it is also the migrations' command timeout. Each runs through
 `files/migration-step.sh`, which stops a step still running then with `Stopped <step>: ... ran past
-migrations.workSeconds` (exit 124) and passes a pod's TERM on to the step. `activeDeadlineSeconds` (86400) bounds the
-whole Job and must be at least `workSeconds + 360`; a smaller one is refused at render time. To give the migrations
+migrations.workSeconds` (exit 124) and passes a pod's TERM on to the step. `activeDeadlineSeconds` (86400) is each
+pod's deadline, counted from when that pod starts on its node (not while it waits to be scheduled); the Job has none
+of its own, so a pod that can't be scheduled waits, Pending, until someone looks. It must be at least
+`workSeconds + 360`; a smaller one is refused at render time, and so is a `workSeconds` under 1 (unset after `helm
+upgrade --reuse-values` from a chart without it: set it, or use `--reset-then-reuse-values`). To give the migrations
 longer, raise `workSeconds`, not the deadline.
 
 **Disruptions.** A pod stopped by a drain, preemption or eviction (`DisruptionTarget`) doesn't fail the Job
-(`podFailurePolicy`): a new pod starts once it has gone, and waits and checks again. A step cut short runs again from
-the start: a backup writes a new file, and the bundle applies each migration in a transaction.
+(`podFailurePolicy`): a new pod starts once it has gone, up to `migrations.disruptionRetries` (3) times, and waits and
+checks again with its own deadline, so it has the whole wait and all of `workSeconds` again. A step cut short runs
+again from the start: a backup writes a new file (each replacement that finds migrations pending adds one, at most
+`disruptionRetries` more), and the bundle applies each migration in a transaction. A migration whose own memory use
+gets its pod evicted (node pressure) is likely evicted again, so it fails the Job once the retries are used up. With
+`backoffLimit` above 0, failed steps are retried too, sharing the limit.
 
 **Ordering.** Under Argo CD the sync waves order the deploy: SQL Server (-2), then the Job (-1), then
 everything else. A failed migration stops the sync, and the running app is left as it was. While the Job waits for the

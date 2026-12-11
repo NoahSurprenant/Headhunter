@@ -12,8 +12,7 @@ tests:
   # time, and the wait ends itself, saying why, before the Job's deadline.
   - it: waits for the database as long as the deadline leaves the steps their time
     asserts:
-      - equal: { path: spec.activeDeadlineSeconds, value: 86400 }
-      - equal: { path: spec.backoffLimit, value: 0 }
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 86400 }
       - equal: { path: "spec.template.spec.initContainers[0].name", value: wait-for-database }
       - contains:
           path: spec.template.spec.initContainers[0].env
@@ -28,7 +27,7 @@ tests:
       migrations.workSeconds: 7200
       migrations.waitSeconds: 120
     asserts:
-      - equal: { path: spec.activeDeadlineSeconds, value: 14400 }
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 14400 }
       - contains:
           path: spec.template.spec.initContainers[0].env
           content: { name: WAIT_SECONDS, value: "6900" }
@@ -131,15 +130,58 @@ tests:
             name: ConnectionStrings__Headhunter
             value: Host=postgres;Port=5432;Database=Headhunter;Username=postgres;Password="$(DB_PASSWORD)";SSL Mode=Prefer;Command Timeout=7200
 
-  # A pod stopped by a drain, preemption or eviction isn't a failed migration: a new pod waits and checks again.
-  - it: ignores pod disruptions, still failing at once on a step's own failure
+
+  # Each pod gets its own deadline, from when it starts, so a pod that replaces a disrupted one (or sat Pending) has the
+  # whole wait and all of workSeconds again: no Job-wide deadline cuts a replacement's migration short.
+  - it: bounds each pod by activeDeadlineSeconds from its own start, not the Job by a deadline from the first pod's
     asserts:
+      - notExists: { path: spec.activeDeadlineSeconds }
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 86400 }
+
+  # Disruptions are retried, a few times: each retry with migrations pending writes a backup first.
+  - it: retries a disrupted pod disruptionRetries times, failing at once on a step's own failure
+    asserts:
+      - equal: { path: spec.backoffLimit, value: 3 }
       - equal:
           path: spec.podFailurePolicy
           value:
             rules:
-              - action: Ignore
+              - action: Count
                 onPodConditions:
                   - { type: DisruptionTarget, status: "True" }
-      - equal: { path: spec.template.spec.restartPolicy, value: Never }
+              - action: FailJob
+                onExitCodes: { operator: NotIn, values: [0] }
+
+  - it: follows disruptionRetries
+    set:
+      migrations.disruptionRetries: 0
+    asserts:
       - equal: { path: spec.backoffLimit, value: 0 }
+
+  # A backoffLimit set for retries of failed steps keeps them: failures and disruptions share the limit.
+  - it: keeps retrying failed steps when backoffLimit is set
+    set:
+      migrations.backoffLimit: 2
+    asserts:
+      - equal: { path: spec.backoffLimit, value: 5 }
+      - equal:
+          path: spec.podFailurePolicy
+          value:
+            rules:
+              - action: Count
+                onPodConditions:
+                  - { type: DisruptionTarget, status: "True" }
+
+  # helm upgrade --reuse-values from a chart without workSeconds leaves it unset; an unset or zero one would leave every
+  # step "out of time" at once.
+  - it: refuses workSeconds unset (helm upgrade --reuse-values from an older chart)
+    set:
+      migrations.workSeconds: null
+    asserts:
+      - failedTemplate: { errorPattern: "migrations.workSeconds must be at least 1" }
+
+  - it: refuses workSeconds 0
+    set:
+      migrations.workSeconds: 0
+    asserts:
+      - failedTemplate: { errorPattern: "migrations.workSeconds must be at least 1" }

@@ -232,19 +232,20 @@ skipped. Takes dict "name" (prefix, "" at the top) and "value".
 {{- end }}
 
 {{/*
-The database's wait (the migration Job's and the app's): until the server answers a query as the administrator, by
-provider. dict: root, poke (the migration Job: with onDemand and the chart's database, Sablier is poked first and
-while waiting). Needs headhunter.dbEnv, WAIT_SECONDS and, for the Job, ERROR_SECONDS: files/wait-for-database.sh,
-whose functions it inlines with their comments left out, says how they bound the wait - long while the server is only
-unreachable or starting (its pod not scheduled yet, or scaled to zero), ERROR_SECONDS (else WAIT_SECONDS) for errors
-waiting can't cure (a wrong password, a certificate refused, a mistyped external host). Every 5 minutes of waiting it
-says what it is waiting for. The chart's own server's name not resolving is only its Service not there yet (DB_OWN).
+The database's wait (the migration Job's, the app's and the scheduled backup's): until the server answers a query
+as the administrator, by provider. dict: root, poke (the migration Job: with onDemand and the chart's database,
+Sablier is poked first and while waiting). Needs headhunter.dbEnv, WAIT_SECONDS and, for the Job, ERROR_SECONDS:
+files/wait-for-database.sh, whose functions it inlines with their comments left out, says how they bound the wait -
+long while the server is only unreachable or starting (its pod not scheduled yet, or scaled to zero), ERROR_SECONDS
+(else WAIT_SECONDS) for errors waiting can't cure (a wrong password, a certificate refused, a mistyped external
+host). It says what it is waiting for on the first failed try, then every 5 minutes. The chart's own server's name
+not resolving is only its Service not there yet (DB_OWN).
 
 With poke, it first asks Sablier to start the group (its poke strategy answers at once), as a visit would, so the
 migration Job, run while nobody visits, finds the database up. A network policy may drop the first tries, so it
 retries for a minute. While it waits it pokes again every minute (wait_hook), well inside any sessionDuration, so a
 database slow to start (its pod waiting for room on a node, say) isn't stopped again before it is up. The app's own
-wait needs none: Sablier started it with the group.
+wait needs none: Sablier started it with the group. The scheduled backup's doesn't poke either.
 */}}
 {{- define "headhunter.waitForDatabaseScript" -}}
 {{- $r := .root -}}
@@ -313,13 +314,18 @@ echo "PostgreSQL is up."
 {{- end }}
 
 {{/*
-How long the migration Job waits for the database at most while it is only unreachable or starting (WAIT_SECONDS):
-its deadline less migrations.workSeconds for the steps after it, and 300 seconds to spare (the pod's own start, a
-step stopped at its time cleaning up), so it gives up by itself, saying why, before the deadline deletes the pod and
-its log. A deadline that leaves under a minute is refused.
+How long a migration pod waits for the database at most while it is only unreachable or starting (WAIT_SECONDS): its
+deadline (migrations.activeDeadlineSeconds, from the pod's own start) less migrations.workSeconds for the steps after
+it, and 300 seconds to spare (pulling the image, a step stopped at its time cleaning up), so it gives up by itself,
+saying why, before the deadline stops the pod. A deadline that leaves under a minute is refused, and so is a
+workSeconds under 1: helm upgrade --reuse-values from a chart without it leaves it unset, which would leave every
+step out of time at once.
 */}}
 {{- define "headhunter.migrationWaitSeconds" -}}
 {{- $m := .Values.migrations -}}
+{{- if lt (int $m.workSeconds) 1 -}}
+{{- fail (printf "migrations.workSeconds must be at least 1 (it is %v): the time for the steps after the wait. Unset after helm upgrade --reuse-values from a chart without it: set it (3600, the default) or use --reset-then-reuse-values" $m.workSeconds) -}}
+{{- end -}}
 {{- $wait := sub (sub (int $m.activeDeadlineSeconds) (int $m.workSeconds)) 300 -}}
 {{- if lt $wait 60 -}}
 {{- fail (printf "migrations.activeDeadlineSeconds (%d) must be at least migrations.workSeconds (%d) + 360: the steps' time, 300 seconds to spare and a minute's wait for the database (86400, the default, waits up to a day)" (int $m.activeDeadlineSeconds) (int $m.workSeconds)) -}}
