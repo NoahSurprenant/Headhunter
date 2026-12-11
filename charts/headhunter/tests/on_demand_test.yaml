@@ -183,3 +183,55 @@ tests:
           pattern: "strategies/poke"
         template: templates/app.yaml
         documentSelector: { path: kind, value: Deployment }
+
+  # A database slow to start (its pod waiting for room on a node) mustn't be stopped again by Sablier while the Job
+  # waits for it: the wait pokes again every minute.
+  - it: has the migration Job's wait poke Sablier again while it waits
+    set:
+      onDemand.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: "wait_hook\\(\\) \\{\\n\\s*if \\[ \"\\$now\" -ge \"\\$\\(\\( last_poke \\+ 60 \\)\\)\" \\]; then\\n\\s*if poke; then"
+        template: templates/migrations.yaml
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: "wait_note=\" \\(Sablier \\$sablier\\)\"[\\s\\S]*\\nwait_begin\\n"
+        template: templates/migrations.yaml
+
+  # ...and a sidecar keeps poking while the steps after the wait back up and migrate, with small fixed resources: a
+  # sidecar's requests are added to every later step's.
+  - it: keeps the group awake while the migration runs, with its own small resources
+    set:
+      onDemand.enabled: true
+      migrations.stepResources: { requests: { cpu: "1", memory: 1Gi }, limits: { cpu: "2", memory: 2Gi } }
+    asserts:
+      - equal: { path: "spec.template.spec.initContainers[1].name", value: keep-awake }
+        template: templates/migrations.yaml
+      - equal: { path: "spec.template.spec.initContainers[1].restartPolicy", value: Always }
+        template: templates/migrations.yaml
+      - matchRegex:
+          path: "spec.template.spec.initContainers[1].args[0]"
+          pattern: "trap 'exit 0' TERM[\\s\\S]*api/strategies/poke\\?group=headhunter&session_duration=30m[\\s\\S]*sleep 60 & wait \\$!"
+        template: templates/migrations.yaml
+      - equal:
+          path: "spec.template.spec.initContainers[1].resources"
+          value: { requests: { cpu: 5m, memory: 16Mi }, limits: { cpu: 50m, memory: 32Mi } }
+        template: templates/migrations.yaml
+      - equal: { path: "spec.template.spec.initContainers[2].name", value: check-pending }
+        template: templates/migrations.yaml
+
+  - it: has no keep-awake sidecar while off
+    asserts:
+      - notContains: { path: spec.template.spec.initContainers, content: { name: keep-awake }, any: true }
+        template: templates/migrations.yaml
+
+  - it: has no keep-awake sidecar for an external database
+    set:
+      onDemand.enabled: true
+      database.host: db.example.com
+      mssql.enabled: false
+      migrations.backup.enabled: false
+    asserts:
+      - notContains: { path: spec.template.spec.initContainers, content: { name: keep-awake }, any: true }
+        template: templates/migrations.yaml

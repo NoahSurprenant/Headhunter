@@ -44,7 +44,8 @@ Every step runs from the app image being deployed. The image carries:
 
 So the migrations always match the app. The Job's steps:
 
-1. **wait-for-database:** waits until SQL Server accepts a login and the database is `ONLINE`.
+1. **wait-for-database:** waits until the database answers: SQL Server accepts a login and the database is `ONLINE`,
+   or PostgreSQL answers a query. See **Waiting for the database** below.
 1. **configure** (only with `mssql.configuration`): applies server settings with `sp_configure`, e.g.
    `max degree of parallelism`. It changes only the ones that differ, and logs each change.
 2. **check-pending:** compares `/app/migrations.txt` with `__EFMigrationsHistory`. It **fails** if the
@@ -59,11 +60,49 @@ So the migrations always match the app. The Job's steps:
 4. **migrate:** runs the bundle, or does nothing when nothing is pending. Then, with
    `database.recoveryModel`, it sets the database's recovery model if it differs.
 
-The Job doesn't retry (`backoffLimit: 0`). Its name carries a hash of its pod spec and the release
-revision, so a new image or new settings make a new Job.
+The Job doesn't retry a failure (`backoffLimit: 0`): a step's own failure fails it at once. Its name carries a hash of
+its pod spec and the release revision, so a new image or new settings make a new Job.
+
+**Waiting for the database.** A database that isn't up yet isn't a failure. The wait has two clocks
+(`files/wait-for-database.sh`, tested by `tests/wait-for-database/run.sh`):
+
+- **Unreachable or still starting** (connection refused or timed out, host or network unreachable - its pod not
+  scheduled yet, or scaled to zero - PostgreSQL "starting up" / "not yet accepting connections" / "in recovery mode" /
+  "too many clients", SQL Server Msg 904/922/952/983, `RECOVERING` or "script upgrade mode" after an image update): it
+  waits up to `activeDeadlineSeconds - workSeconds - 300` (82500 s, almost 23 hours, by default).
+- **Errors waiting can't cure** (login or password authentication failed, `pg_hba.conf`, certificate errors, "does not
+  exist", `SUSPECT`/`OFFLINE`/`RESTORING`, an external `database.host` that doesn't resolve, any error it doesn't
+  recognise): it gives up, saying why, once one has lasted `waitSeconds` (300 s) in a row. The chart's own server's name
+  not resolving only means its Service isn't there yet, so that is waited for.
+
+It logs `Still waiting after <n>m: <why>` on the first failed try and then every 5 minutes, and ends itself with
+`Giving up after ...: <why>` before the pod's deadline, so the failed pod and its log stay. The app's
+`wait-for-migrations` and the scheduled backup wait with the same functions, `waitSeconds` in all.
+
+**Time limits.** The steps after the wait (configure, check-pending, backup, migrate) have `migrations.workSeconds`
+(3600 s) together, from when the database answers; it is also the migrations' command timeout. Each runs through
+`files/migration-step.sh`, which stops a step still running then with `Stopped <step>: ... ran past
+migrations.workSeconds` (exit 124) and passes a pod's TERM on to the step. `activeDeadlineSeconds` (86400) is each
+pod's deadline, counted from when that pod starts on its node (not while it waits to be scheduled); the Job has none
+of its own, so a pod that can't be scheduled waits, Pending, until someone looks. It must be at least
+`workSeconds + 360`; a smaller one is refused at render time, and so is a `workSeconds` under 1 (unset after `helm
+upgrade --reuse-values` from a chart without it: set it, or use `--reset-then-reuse-values`). To give the migrations
+longer, raise `workSeconds`, not the deadline.
+
+**Disruptions.** A pod stopped by a drain, preemption or eviction (`DisruptionTarget`) doesn't fail the Job
+(`podFailurePolicy`): a new pod starts once it has gone, up to `migrations.disruptionRetries` (3) times, and waits and
+checks again with its own deadline, so it has the whole wait and all of `workSeconds` again. A step cut short runs
+again from the start: a backup writes a new file (each replacement that finds migrations pending adds one, at most
+`disruptionRetries` more), and the bundle applies each migration in a transaction. A migration whose own memory use
+gets its pod evicted (node pressure) is likely evicted again, so it fails the Job once the retries are used up. With
+`backoffLimit` above 0, failed steps are retried too, sharing the limit.
 
 **Ordering.** Under Argo CD the sync waves order the deploy: SQL Server (-2), then the Job (-1), then
-everything else. A failed migration stops the sync, and the running app is left as it was. Under plain
+everything else. A failed migration stops the sync, and the running app is left as it was. While the Job waits for the
+database the sync stays Running at wave -1, and Argo CD doesn't auto-sync a newer revision until the Job ends or
+someone terminates the operation (`argocd app terminate-op`). Terminating leaves the Job running; the next sync of a
+changed spec makes a new Job beside it, and with pruning on removes the waiting one. With pruning off, delete the
+waiting Job yourself after terminating, so two Jobs don't migrate at once. Under plain
 Helm everything starts together. The app's `wait-for-migrations` init container (`app.waitForMigrations`)
 holds it until the database has every migration in its image, without changing anything.
 
@@ -94,6 +133,8 @@ policy is `Retain` by default.
 ## Tests
 
 - `helm unittest charts/headhunter`: unit tests (`tests/`).
+- `sh charts/headhunter/tests/wait-for-database/run.sh`: the database wait's clocks and the steps' time limit (CI runs it
+  under BusyBox too).
 - `APP_IMAGE=headhunter:e2e charts/headhunter/e2e/run.sh`: end to end on a cluster. The script's
   header lists what it covers.
 - Pull requests also lint and schema-check every `ci/*-values.yaml`, and run the end-to-end test on
@@ -106,6 +147,8 @@ a Traefik Middleware on the IngressRoute's route starts the app, SQL Server and 
 Sablier group, by default the release's namespace) on a request and stops them `sessionDuration` after the last one.
 Their manifests carry no replica count, so Helm and Argo CD leave Sablier's alone. The migration Job pokes Sablier
 before it waits for the database, so a deploy starts the group too (`onDemand.networkPolicy.sablierNamespace` limits
-its egress to Sablier's namespace). Sablier needs a Role that may scale the Deployments and the SQL Server
+its egress to Sablier's namespace). It pokes again every minute while it waits, and a `keep-awake` sidecar (5m/16Mi,
+limits 50m/32Mi, whatever `stepResources` says) keeps poking until the migration is done, so the database isn't
+stopped under a slow start, a backup or a migration. Sablier needs a Role that may scale the Deployments and the SQL Server
 StatefulSet by name. While stopped, SQL Server's LoadBalancer and sql-exporter's metrics are down;
 `onDemand.ignoreUserAgent` keeps an uptime monitor from waking it. `ci/on-demand-values.yaml` is an example.

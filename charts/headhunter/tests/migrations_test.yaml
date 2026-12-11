@@ -6,12 +6,12 @@ release:
 set:
   mssql.acceptEula: true
 tests:
-  - it: runs after SQL Server and before the app, without retries
+  - it: runs after SQL Server and before the app, retrying only disruptions
     asserts:
       - isKind: { of: Job }
       - matchRegex: { path: metadata.name, pattern: "^headhunter-migrate-[0-9a-f]{10}$" }
       - equal: { path: "metadata.annotations['argocd.argoproj.io/sync-wave']", value: "-1" }
-      - equal: { path: spec.backoffLimit, value: 0 }
+      - equal: { path: spec.backoffLimit, value: 3 }
       - equal: { path: spec.template.metadata.labels.app, value: headhunter-migrate }
 
   - it: waits, checks, backs up, then migrates

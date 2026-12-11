@@ -175,3 +175,19 @@ tests:
     template: templates/networkpolicy.yaml
     asserts:
       - hasDocuments: { count: 3 }
+
+  # The scheduled backup's wait uses the shared functions (not_ready, its clocks) with migrations.waitSeconds, so a
+  # database not reachable on the first try (a network policy yet to admit the pod) is waited for, not exit 127.
+  - it: waits with the shared functions, waitSeconds long, without poking Sablier
+    template: templates/backup-scheduled.yaml
+    set:
+      migrations.backup.scheduled.enabled: true
+      migrations.waitSeconds: 240
+      onDemand.enabled: true
+    asserts:
+      - matchRegex: { path: "spec.jobTemplate.spec.template.spec.containers[0].args[0]", pattern: "\\nnot_ready\\(\\) \\{" }
+      - matchRegex: { path: "spec.jobTemplate.spec.template.spec.containers[0].args[0]", pattern: "\\nwait_begin\\n" }
+      - notMatchRegex: { path: "spec.jobTemplate.spec.template.spec.containers[0].args[0]", pattern: "poke" }
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content: { name: WAIT_SECONDS, value: "240" }

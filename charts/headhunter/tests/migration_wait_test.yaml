@@ -1,0 +1,187 @@
+suite: migration wait and time limits
+templates:
+  - templates/migrations.yaml
+release:
+  namespace: hh
+set:
+  database.provider: Postgres
+  mssql.enabled: false
+  postgres.enabled: true
+tests:
+  # A database slow to start is waited for (most of a day), not failed for good; the steps after it keep their own
+  # time, and the wait ends itself, saying why, before the Job's deadline.
+  - it: waits for the database as long as the deadline leaves the steps their time
+    asserts:
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 86400 }
+      - equal: { path: "spec.template.spec.initContainers[0].name", value: wait-for-database }
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: WAIT_SECONDS, value: "82500" }
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: ERROR_SECONDS, value: "300" }
+
+  - it: follows the deadline and workSeconds when they are set
+    set:
+      migrations.activeDeadlineSeconds: 14400
+      migrations.workSeconds: 7200
+      migrations.waitSeconds: 120
+    asserts:
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 14400 }
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: WAIT_SECONDS, value: "6900" }
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: ERROR_SECONDS, value: "120" }
+
+  # An explicit deadline from before workSeconds (the old 3600 default, or 7200 for slow migrations) would leave no
+  # time to wait, or silently cut the migration's: refused, saying why.
+  - it: refuses a deadline that leaves no time to wait
+    set:
+      migrations.activeDeadlineSeconds: 3600
+    asserts:
+      - failedTemplate:
+          errorPattern: "migrations.activeDeadlineSeconds \\(3600\\) must be at least migrations.workSeconds \\(3600\\) \\+ 360"
+
+  - it: refuses a deadline equal to workSeconds
+    set:
+      migrations.activeDeadlineSeconds: 7200
+      migrations.workSeconds: 7200
+    asserts:
+      - failedTemplate: { errorPattern: "must be at least migrations.workSeconds \\(7200\\) \\+ 360" }
+
+  - it: waits with the shared functions, PostgreSQL's errors classified, then starts the steps' clock
+    asserts:
+      - matchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "waiting_cures\\(\\) \\{" }
+      - matchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "\\nwait_begin\\n" }
+      - matchRegex:
+          path: "spec.template.spec.initContainers[0].args[0]"
+          pattern: "until state=\\$\\(server_state\\) && \\[ \"\\$state\" = 1 \\]; do\\n\\s*not_ready \"PostgreSQL not ready: "
+      - matchRegex:
+          path: "spec.template.spec.initContainers[0].args[0]"
+          pattern: "echo \"\\$\\(\\( \\$\\(date \\+%s\\) \\+ 3600 \\)\\)\" > /work/work-deadline"
+      # The functions' comments are left out of the pod spec.
+      - notMatchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "Tests: tests/wait-for-database" }
+      - notMatchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "exit 1; fi" }
+
+  - it: treats the chart's own server's name not resolving as not there yet
+    asserts:
+      - matchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "\\nDB_OWN=own\\n" }
+
+  - it: treats an external host's name not resolving as a mistake
+    set:
+      postgres.enabled: false
+      database.host: db.example.com
+      migrations.backup.enabled: false
+    asserts:
+      - notMatchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "DB_OWN=own" }
+
+  - it: waits for SQL Server with the same clocks
+    set:
+      database.provider: SqlServer
+      mssql.enabled: true
+      mssql.acceptEula: true
+      postgres.enabled: false
+    asserts:
+      - matchRegex:
+          path: "spec.template.spec.initContainers[0].args[0]"
+          pattern: "until state=\\$\\(database_state\\) && \\[ \"\\$state\" = ONLINE \\]; do\\n\\s*not_ready \"Database \\$DB_NAME not ready: "
+      - matchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "\\nDB_OWN=own\\n" }
+
+  # Each step after the wait runs its script (still in args) under migration-step.sh with workSeconds.
+  - it: bounds every step after the wait by workSeconds
+    set:
+      migrations.workSeconds: 1800
+    asserts:
+      - equal: { path: "spec.template.spec.initContainers[1].name", value: check-pending }
+      - matchRegex: { path: "spec.template.spec.initContainers[1].command[2]", pattern: "timeout -s TERM \"\\$left\" /bin/sh -c \"\\$2\"" }
+      - equal: { path: "spec.template.spec.initContainers[1].command[3]", value: check-pending }
+      - equal: { path: "spec.template.spec.initContainers[1].command[4]", value: "1800" }
+      - notMatchRegex: { path: "spec.template.spec.initContainers[1].command[2]", pattern: "(?m)^#" }
+      - matchRegex: { path: "spec.template.spec.initContainers[1].args[0]", pattern: "pending.txt" }
+      - equal: { path: "spec.template.spec.initContainers[3].name", value: backup }
+      - equal: { path: "spec.template.spec.initContainers[3].command[3]", value: backup }
+      - equal: { path: "spec.template.spec.initContainers[3].command[4]", value: "1800" }
+      - matchRegex: { path: "spec.template.spec.initContainers[3].args[0]", pattern: "pg_dump" }
+      - equal: { path: "spec.template.spec.containers[0].command[3]", value: migrate }
+      - equal: { path: "spec.template.spec.containers[0].command[4]", value: "1800" }
+      - matchRegex: { path: "spec.template.spec.containers[0].args[0]", pattern: "/app/efbundle-postgres" }
+
+  - it: bounds SQL Server's configure step too
+    set:
+      database.provider: SqlServer
+      mssql.enabled: true
+      mssql.acceptEula: true
+      postgres.enabled: false
+      mssql.configuration: { max degree of parallelism: 2 }
+    asserts:
+      - equal: { path: "spec.template.spec.initContainers[1].name", value: configure }
+      - equal: { path: "spec.template.spec.initContainers[1].command[3]", value: configure }
+
+  - it: gives the migrations' commands workSeconds, not the whole Job's deadline
+    set:
+      migrations.workSeconds: 7200
+      migrations.activeDeadlineSeconds: 86400
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ConnectionStrings__Headhunter
+            value: Host=postgres;Port=5432;Database=Headhunter;Username=postgres;Password="$(DB_PASSWORD)";SSL Mode=Prefer;Command Timeout=7200
+
+
+  # Each pod gets its own deadline, from when it starts, so a pod that replaces a disrupted one (or sat Pending) has the
+  # whole wait and all of workSeconds again: no Job-wide deadline cuts a replacement's migration short.
+  - it: bounds each pod by activeDeadlineSeconds from its own start, not the Job by a deadline from the first pod's
+    asserts:
+      - notExists: { path: spec.activeDeadlineSeconds }
+      - equal: { path: spec.template.spec.activeDeadlineSeconds, value: 86400 }
+
+  # Disruptions are retried, a few times: each retry with migrations pending writes a backup first.
+  - it: retries a disrupted pod disruptionRetries times, failing at once on a step's own failure
+    asserts:
+      - equal: { path: spec.backoffLimit, value: 3 }
+      - equal:
+          path: spec.podFailurePolicy
+          value:
+            rules:
+              - action: Count
+                onPodConditions:
+                  - { type: DisruptionTarget, status: "True" }
+              - action: FailJob
+                onExitCodes: { operator: NotIn, values: [0] }
+
+  - it: follows disruptionRetries
+    set:
+      migrations.disruptionRetries: 0
+    asserts:
+      - equal: { path: spec.backoffLimit, value: 0 }
+
+  # A backoffLimit set for retries of failed steps keeps them: failures and disruptions share the limit.
+  - it: keeps retrying failed steps when backoffLimit is set
+    set:
+      migrations.backoffLimit: 2
+    asserts:
+      - equal: { path: spec.backoffLimit, value: 5 }
+      - equal:
+          path: spec.podFailurePolicy
+          value:
+            rules:
+              - action: Count
+                onPodConditions:
+                  - { type: DisruptionTarget, status: "True" }
+
+  # helm upgrade --reuse-values from a chart without workSeconds leaves it unset; an unset or zero one would leave every
+  # step "out of time" at once.
+  - it: refuses workSeconds unset (helm upgrade --reuse-values from an older chart)
+    set:
+      migrations.workSeconds: null
+    asserts:
+      - failedTemplate: { errorPattern: "migrations.workSeconds must be at least 1" }
+
+  - it: refuses workSeconds 0
+    set:
+      migrations.workSeconds: 0
+    asserts:
+      - failedTemplate: { errorPattern: "migrations.workSeconds must be at least 1" }

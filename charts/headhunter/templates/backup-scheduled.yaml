@@ -57,8 +57,9 @@ spec:
                 - |
                   set -eu
                   # A new pod's address may reach PostgreSQL only seconds after it starts (network policy
-                  # controllers admit it late), and the database may still be recovering after a restart.
-                  {{- include "headhunter.pgWaitForDatabaseScript" . | nindent 18 }}
+                  # controllers admit it late), and the database may still be recovering after a restart: waited for up to
+                  # migrations.waitSeconds.
+                  {{- include "headhunter.waitForDatabaseScript" (dict "root" . "poke" false) | nindent 18 }}
                   {{- include "headhunter.pgBackupFunction" . | nindent 18 }}
                   # A psql error stops the job here (set -e): only an empty answer means the database isn't there.
                   exists=$(echo "SELECT 1 FROM pg_database WHERE datname = :'db'" | psql -X -A -t -q -d postgres -v db="$DB_NAME")
@@ -66,6 +67,9 @@ spec:
                   backup_database
               env:
                 {{- include "headhunter.migrationStepEnv" . | nindent 16 }}
+                # How long the wait for the database may take (headhunter.waitForDatabaseScript), unreachable or not.
+                - name: WAIT_SECONDS
+                  value: {{ $m.waitSeconds | quote }}
                 - name: BACKUP_DIR
                   value: {{ $m.backup.pgDirectory | quote }}
               resources:
