@@ -187,7 +187,7 @@ database.connectionString gives the app.
     secretKeyRef:
       {{- include "headhunter.dbPasswordRef" . | nindent 6 }}
 - name: ConnectionStrings__Headhunter
-  value: {{ include "headhunter.builtConnectionString" (dict "root" . "suffix" (printf ";Command Timeout=%d" (int .Values.migrations.activeDeadlineSeconds))) | quote }}
+  value: {{ include "headhunter.builtConnectionString" (dict "root" . "suffix" (printf ";Command Timeout=%d" (int .Values.migrations.workSeconds))) | quote }}
 {{- end }}
 
 {{/*
@@ -226,42 +226,67 @@ skipped. Takes dict "name" (prefix, "" at the top) and "value".
 {{- end -}}
 {{- end }}
 
-{{/*
-With onDemand and the chart's SQL Server, asks Sablier to start the group (its poke strategy answers at once), as a
-visit would, so the migration Job, run while nobody visits, finds the database up. It retries for a minute: a network
-policy may drop the first tries. Nothing otherwise. The app's own wait needs none: Sablier started it with the group.
-*/}}
-{{- define "headhunter.pokeSablierScript" -}}
-{{- if include "headhunter.onDemandWakesDatabase" . }}
-{{- $url := printf "%s/api/strategies/poke?group=%s&session_duration=%s" (include "headhunter.sablierUrl" .) (include "headhunter.onDemandGroup" . | urlquery) (urlquery .Values.onDemand.sessionDuration) }}
-poke_end=$(( $(date +%s) + 60 ))
-until timeout 12 wget -q -T 10 -O /dev/null {{ $url | squote }}; do
-  if [ "$(date +%s)" -ge "$poke_end" ]; then echo "Sablier didn't answer ({{ include "headhunter.sablierUrl" . }}): waiting for the database anyway."; break; fi
-  sleep 2
-done
-{{- end }}
+{{/* Sablier's poke strategy for the release's group (onDemand): starts the group, or renews its session. */}}
+{{- define "headhunter.sablierPokeUrl" -}}
+{{- printf "%s/api/strategies/poke?group=%s&session_duration=%s" (include "headhunter.sablierUrl" .) (include "headhunter.onDemandGroup" . | urlquery) (urlquery .Values.onDemand.sessionDuration) -}}
 {{- end }}
 
 {{/*
-Until SQL Server accepts a login and the database, if it exists, is ONLINE (SQL Server accepts logins
-before it has finished recovering its databases after a restart). Fails after WAIT_SECONDS. Needs
-headhunter.dbEnv.
+The database's wait (the migration Job's and the app's): until the server answers a query as the administrator, by
+provider. dict: root, poke (the migration Job: with onDemand and the chart's database, Sablier is poked first and
+while waiting). Needs headhunter.dbEnv, WAIT_SECONDS and, for the Job, ERROR_SECONDS: files/wait-for-database.sh,
+whose functions it inlines with their comments left out, says how they bound the wait - long while the server is only
+unreachable or starting (its pod not scheduled yet, or scaled to zero), ERROR_SECONDS (else WAIT_SECONDS) for errors
+waiting can't cure (a wrong password, a certificate refused, a mistyped external host). Every 5 minutes of waiting it
+says what it is waiting for. The chart's own server's name not resolving is only its Service not there yet (DB_OWN).
+
+With poke, it first asks Sablier to start the group (its poke strategy answers at once), as a visit would, so the
+migration Job, run while nobody visits, finds the database up. A network policy may drop the first tries, so it
+retries for a minute. While it waits it pokes again every minute (wait_hook), well inside any sessionDuration, so a
+database slow to start (its pod waiting for room on a node, say) isn't stopped again before it is up. The app's own
+wait needs none: Sablier started it with the group.
+*/}}
+{{- define "headhunter.waitForDatabaseScript" -}}
+{{- $r := .root -}}
+{{ regexReplaceAll "(?m)^#.*\n" ($r.Files.Get "files/wait-for-database.sh") "" | trim }}
+{{- if and (include "headhunter.ownDatabase" $r) (not $r.Values.database.host) }}
+DB_OWN=own
+{{- end }}
+{{- if and .poke (include "headhunter.onDemandWakesDatabase" $r) }}
+poke() { timeout 12 wget -q -T 10 -O /dev/null {{ include "headhunter.sablierPokeUrl" $r | squote }}; }
+poke_end=$(( $(date +%s) + 60 ))
+sablier=answering
+until poke; do
+  if [ "$(date +%s)" -ge "$poke_end" ]; then echo "Sablier didn't answer ({{ include "headhunter.sablierUrl" $r }}): waiting for the database anyway."; sablier="not answering"; break; fi
+  sleep 2
+done
+last_poke=$(date +%s)
+wait_hook() {
+  if [ "$now" -ge "$(( last_poke + 60 ))" ]; then
+    if poke; then sablier=answering; else sablier="not answering"; fi
+    last_poke=$now
+  fi
+  wait_note=" (Sablier $sablier)"
+}
+{{- end }}
+wait_begin
+{{ if include "headhunter.postgres" $r }}{{ include "headhunter.pgWaitForDatabaseScript" $r }}{{ else }}{{ include "headhunter.mssqlWaitForDatabaseScript" $r }}{{ end }}
+{{- end }}
+
+{{/*
+After headhunter.waitForDatabaseScript's functions (its clocks, not_ready): until SQL Server accepts a login and the
+database, if it exists, is ONLINE (SQL Server accepts logins before it has finished recovering its databases after a
+restart).
 */}}
 {{- define "headhunter.mssqlWaitForDatabaseScript" -}}
-end=$(( $(date +%s) + WAIT_SECONDS ))
 # A function, not inline in $(...): BusyBox sh would run $(DB_NAME) as a command there.
 database_state() {
   sqlcmd -S "$DB_HOST,$DB_PORT" -U "$DB_USER" -C -b -l 5 -h -1 -W -v DB_NAME="$DB_NAME" -Q "SET NOCOUNT ON;
     SELECT CASE WHEN DB_ID(N'\$$(DB_NAME)') IS NULL THEN 'ONLINE'
       ELSE CONVERT(nvarchar(60), DATABASEPROPERTYEX(N'\$$(DB_NAME)', 'Status')) END" 2>&1
 }
-last=""
 until state=$(database_state) && [ "$state" = ONLINE ]; do
-  if [ "$(date +%s)" -ge "$end" ]; then echo "Database $DB_NAME not ready: $(echo "$state" | head -c 300)"; exit 1; fi
-  msg="Waiting for SQL Server: $(echo "$state" | head -c 300 | tr '\n' ' ')"
-  [ "$msg" = "$last" ] || echo "$msg"
-  last=$msg
-  sleep 5
+  not_ready "Database $DB_NAME not ready: $(echo "$state" | head -c 300 | tr '\n' ' ')" "$state"
 done
 echo "SQL Server is up."
 {{- end }}
@@ -274,30 +299,47 @@ sqlcmd -S "$DB_HOST,$DB_PORT" -U "$DB_USER" -C -b -h -1 -W -v DB_NAME="$DB_NAME"
   > /work/applied.txt
 {{- end }}
 
-
-{{/* The database's wait, by provider (needs headhunter.dbEnv and WAIT_SECONDS). */}}
-{{- define "headhunter.waitForDatabaseScript" -}}
-{{- if include "headhunter.postgres" . }}{{ include "headhunter.pgWaitForDatabaseScript" . }}{{ else }}{{ include "headhunter.mssqlWaitForDatabaseScript" . }}{{ end -}}
+{{/*
+After headhunter.waitForDatabaseScript's functions (its clocks, not_ready): until PostgreSQL answers a query as the
+administrator (it refuses connections while it starts, or recovers after an unclean stop). libpq reads the connection
+from PGHOST, PGPORT, PGUSER and PGPASSWORD (headhunter.dbEnv).
+*/}}
+{{- define "headhunter.pgWaitForDatabaseScript" -}}
+server_state() { psql -X -A -t -q -d postgres -c 'SELECT 1' 2>&1; }
+until state=$(server_state) && [ "$state" = 1 ]; do
+  not_ready "PostgreSQL not ready: $(echo "$state" | head -c 300 | tr '\n' ' ')" "$state"
+done
+echo "PostgreSQL is up."
 {{- end }}
 
 {{/*
-Until PostgreSQL answers a query as the administrator (it refuses connections while it starts, or
-recovers after an unclean stop). Fails after WAIT_SECONDS. libpq reads the connection from PGHOST, PGPORT,
-PGUSER and PGPASSWORD (headhunter.dbEnv).
+How long the migration Job waits for the database at most while it is only unreachable or starting (WAIT_SECONDS):
+its deadline less migrations.workSeconds for the steps after it, and 300 seconds to spare (the pod's own start, a
+step stopped at its time cleaning up), so it gives up by itself, saying why, before the deadline deletes the pod and
+its log. A deadline that leaves under a minute is refused.
 */}}
-{{- define "headhunter.pgWaitForDatabaseScript" -}}
-end=$(( $(date +%s) + WAIT_SECONDS ))
-# A function, not inline in $(...): BusyBox sh would run $(DB_NAME) as a command there.
-server_state() { psql -X -A -t -q -d postgres -c 'SELECT 1' 2>&1; }
-last=""
-until state=$(server_state) && [ "$state" = 1 ]; do
-  if [ "$(date +%s)" -ge "$end" ]; then echo "PostgreSQL not ready: $(echo "$state" | head -c 300)"; exit 1; fi
-  msg="Waiting for PostgreSQL: $(echo "$state" | head -c 300 | tr '\n' ' ')"
-  [ "$msg" = "$last" ] || echo "$msg"
-  last=$msg
-  sleep 5
-done
-echo "PostgreSQL is up."
+{{- define "headhunter.migrationWaitSeconds" -}}
+{{- $m := .Values.migrations -}}
+{{- $wait := sub (sub (int $m.activeDeadlineSeconds) (int $m.workSeconds)) 300 -}}
+{{- if lt $wait 60 -}}
+{{- fail (printf "migrations.activeDeadlineSeconds (%d) must be at least migrations.workSeconds (%d) + 360: the steps' time, 300 seconds to spare and a minute's wait for the database (86400, the default, waits up to a day)" (int $m.activeDeadlineSeconds) (int $m.workSeconds)) -}}
+{{- end -}}
+{{- $wait -}}
+{{- end }}
+
+{{/*
+The command of a migration Job step after the wait, its script in args as before: files/migration-step.sh, its
+comments left out, which stops the step once migrations.workSeconds have passed since the database answered. dict:
+root, name (the step's).
+*/}}
+{{- define "headhunter.migrationStepCommand" -}}
+command:
+  - /bin/sh
+  - -c
+  - |
+    {{- regexReplaceAll "(?m)^#.*\n" (.root.Files.Get "files/migration-step.sh") "" | trim | nindent 4 }}
+  - {{ .name }}
+  - {{ .root.Values.migrations.workSeconds | quote }}
 {{- end }}
 
 {{/* The migration IDs the database has, into /work/applied.txt, by provider. */}}

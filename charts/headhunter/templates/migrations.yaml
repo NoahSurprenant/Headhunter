@@ -22,6 +22,17 @@ metadata:
 spec:
   backoffLimit: {{ $m.backoffLimit }}
   activeDeadlineSeconds: {{ $m.activeDeadlineSeconds }}
+  # A pod stopped by a disruption (a node drained, the pod preempted or evicted: Kubernetes marks it DisruptionTarget)
+  # isn't counted against backoffLimit: the Job makes a new pod once it has gone, which waits and checks again. A step
+  # stopped part way runs again from the start: a backup writes a new file, and the migration bundle applies each
+  # migration in a transaction, so the new pod applies what is left. A step's own failure still fails the Job at once
+  # (restartPolicy Never, backoffLimit 0).
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+            status: "True"
   template:
     {{- $pod | nindent 4 }}
 {{- end }}
@@ -58,19 +69,59 @@ spec:
       args:
         - |
           set -u
-          {{- with include "headhunter.pokeSablierScript" . }}{{ . | nindent 10 }}{{ end }}
-          {{- include "headhunter.waitForDatabaseScript" . | nindent 10 }}
+          {{- include "headhunter.waitForDatabaseScript" (dict "root" . "poke" true) | nindent 10 }}
+          # The steps after this have migrations.workSeconds from now (headhunter.migrationStepCommand).
+          echo "$(( $(date +%s) + {{ int $m.workSeconds }} ))" > /work/work-deadline
       env:
         {{- include "headhunter.migrationStepEnv" . | nindent 8 }}
+        # A database slow to start (its pod waiting for room on a node, or scaled to zero) is waited for as long as the
+        # Job's deadline leaves the steps after it their time (headhunter.migrationWaitSeconds), rather than failing a
+        # Job that is never retried; an error waiting can't cure (a wrong password, say) fails after waitSeconds.
+        - name: WAIT_SECONDS
+          value: {{ include "headhunter.migrationWaitSeconds" . | quote }}
+        - name: ERROR_SECONDS
+          value: {{ $m.waitSeconds | quote }}
       resources:
         {{- toYaml $m.stepResources | nindent 8 }}
       volumeMounts:
         {{- include "headhunter.migrationMounts" . | nindent 8 }}
+    {{- if include "headhunter.onDemandWakesDatabase" . }}
+    # A sidecar (an init container that keeps running, stopped once the migration is done): renews the group's
+    # Sablier session every minute, well inside any sessionDuration, so the database isn't stopped while the steps
+    # below back up and migrate. Logs only when Sablier starts or stops answering.
+    - name: keep-awake
+      {{- include "headhunter.stepContainer" . | nindent 6 }}
+      restartPolicy: Always
+      command: ["/bin/sh", "-c"]
+      args:
+        - |
+          trap 'exit 0' TERM
+          answering=""
+          while :; do
+            if timeout 12 wget -q -T 10 -O /dev/null {{ include "headhunter.sablierPokeUrl" . | squote }}; then
+              [ "$answering" = yes ] || echo "Sablier answered: keeping group {{ include "headhunter.onDemandGroup" . }} running until the migration is done."
+              answering=yes
+            else
+              [ "$answering" = no ] || echo "Sablier didn't answer ({{ include "headhunter.sablierUrl" . }}): trying again every minute."
+              answering=no
+            fi
+            sleep 60 & wait $!
+          done
+      # Its own, small and fixed: a sidecar's requests are added to every later step's, so stepResources (or the
+      # backup's pgResources) raised aren't reserved twice for a loop that only runs wget.
+      resources:
+        requests:
+          cpu: 5m
+          memory: 16Mi
+        limits:
+          cpu: 50m
+          memory: 32Mi
+    {{- end }}
     {{- with (ternary (dict) .Values.mssql.configuration (eq (include "headhunter.postgres" .) "true")) }}
     # Server settings (mssql.configuration), before the migrations: only those that differ change.
     - name: configure
       {{- include "headhunter.stepContainer" $ | nindent 6 }}
-      command: ["/bin/sh", "-c"]
+      {{- include "headhunter.migrationStepCommand" (dict "root" $ "name" "configure") | nindent 6 }}
       args:
         - |
           set -eu
@@ -101,7 +152,7 @@ spec:
     # migrations the image doesn't: an older image on a newer schema.
     - name: check-pending
       {{- include "headhunter.stepContainer" . | nindent 6 }}
-      command: ["/bin/sh", "-c"]
+      {{- include "headhunter.migrationStepCommand" (dict "root" . "name" "check-pending") | nindent 6 }}
       args:
         - |
           set -eu
@@ -134,7 +185,7 @@ spec:
     # postgres.backup's volume, written as .partial and moved into place once complete.
     - name: backup
       {{- include "headhunter.stepContainer" . | nindent 6 }}
-      command: ["/bin/sh", "-c"]
+      {{- include "headhunter.migrationStepCommand" (dict "root" . "name" "backup") | nindent 6 }}
       args:
         - |
           set -eu
@@ -156,7 +207,7 @@ spec:
     # Before changing an existing database: a backup, written by SQL Server to its backup volume.
     - name: backup
       {{- include "headhunter.stepContainer" . | nindent 6 }}
-      command: ["/bin/sh", "-c"]
+      {{- include "headhunter.migrationStepCommand" (dict "root" . "name" "backup") | nindent 6 }}
       args:
         - |
           set -eu
@@ -181,7 +232,7 @@ spec:
   containers:
     - name: migrate
       {{- include "headhunter.stepContainer" . | nindent 6 }}
-      command: ["/bin/sh", "-c"]
+      {{- include "headhunter.migrationStepCommand" (dict "root" . "name" "migrate") | nindent 6 }}
       args:
         - |
           set -eu
@@ -239,8 +290,6 @@ spec:
 
 {{- define "headhunter.migrationStepEnv" -}}
 {{ include "headhunter.dbEnv" . }}
-- name: WAIT_SECONDS
-  value: {{ .Values.migrations.waitSeconds | quote }}
 - name: HOME
   value: /tmp
 {{- end }}

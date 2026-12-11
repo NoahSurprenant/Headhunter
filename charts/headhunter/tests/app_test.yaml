@@ -98,3 +98,17 @@ tests:
     asserts:
       - equal: { path: "spec.template.spec.containers[0].image", value: "ghcr.io/noahsurprenant/headhunter:master@sha256:abc" }
         documentIndex: 0
+
+  # The app's wait has one clock, migrations.waitSeconds, for any error (its init container is restarted after).
+  - it: waits for the database with the shared functions and one clock
+    template: templates/app.yaml
+    documentSelector: { path: kind, value: Deployment }
+    asserts:
+      - matchRegex: { path: "spec.template.spec.initContainers[0].args[0]", pattern: "waiting_cures\\(\\) \\{[\\s\\S]*\\nwait_begin\\n" }
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: WAIT_SECONDS, value: "300" }
+      - notContains:
+          path: spec.template.spec.initContainers[0].env
+          content: { name: ERROR_SECONDS }
+          any: true

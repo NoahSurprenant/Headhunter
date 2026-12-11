@@ -47,7 +47,7 @@ spec:
           args:
             - |
               set -u
-              {{- include "headhunter.waitForDatabaseScript" . | nindent 14 }}
+              {{- include "headhunter.waitForDatabaseScript" (dict "root" . "poke" false) | nindent 14 }}
               last=""
               while :; do
                 if ( {{- include "headhunter.appliedMigrationsQuery" . | nindent 14 }}
