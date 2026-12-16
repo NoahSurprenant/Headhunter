@@ -39,6 +39,13 @@ jobs:
         with:
           global-json-file: global.json
 
+      - name: Docker Hub mirror and login
+        id: mirror
+        uses: PlayGrifball/setup-docker-mirror@3f898f4f1127771b02acadecebf0cc37ae49cebf # main
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       # Pulled up front so the image download isn't charged to the first test's timeout.
       # Keep in sync with DatabaseFixture.SqlServerImage and PostgresImage.
       - name: Pull SQL Server 2025 image
