@@ -8,6 +8,18 @@ Adding a migration (one per provider; the model is shared):
 `dotnet ef migrations add <Name> --project Headhunter.Database` (SQL Server)  
 `dotnet ef migrations add <Name> --project Headhunter.Migrations.Postgres` (PostgreSQL)  
 
+Migrations: only `dotnet ef migrations add` (above) makes them. Commit the three files it writes for each provider
+(`<id>_<Name>.cs`, `<id>_<Name>.Designer.cs` and the updated `HeadhunterContextModelSnapshot.cs`). You may edit the
+generated `Up` and `Down` bodies (`migrationBuilder.Sql` for indexes EF cannot model, say), but never write a migration
+file, its Designer file or its id by hand: the id is the UTC time the tool ran, EF applies migrations in id order and
+remembers each applied id, and the Designer file holds the target model `dotnet ef migrations remove` restores the
+snapshot from. Never edit or rename a migration that is on master; add a new one.  
+The "Migrations made by the EF tool" check (`scripts/check-migrations.mjs`; its tests:
+`node --test scripts/check-migrations.test.mjs`) fails a pull request when a migration added since the merge base has
+no Designer file, has an id dated more than an hour after the commit that added it, or sorts before an existing
+migration, and when an existing migration is gone. Migrations already on master are not checked. To run it before each
+commit too: `git config core.hooksPath .githooks`  
+
 Design-time connection string: `dotnet ef` and the migrations bundles read `ConnectionStrings:Headhunter` from
 `appsettings.json`, then user secrets, then the environment. Both migration projects share one user-secrets id, so
 a stored secret holds one provider's string. Give each command its own through the environment instead:  

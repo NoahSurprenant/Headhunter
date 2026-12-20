@@ -1,5 +1,3 @@
-using Headhunter.Database;
-using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -8,8 +6,6 @@ namespace Headhunter.Migrations.Postgres.Migrations
 {
     // Expression indexes EF cannot model, so the model snapshot does not change.
     /// <inheritdoc />
-    [DbContext(typeof(HeadhunterContext))]
-    [Migration("20261127120000_PrefixIndexes")]
     public partial class PrefixIndexes : Migration
     {
         /// <inheritdoc />
