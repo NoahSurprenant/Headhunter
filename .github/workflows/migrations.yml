@@ -1,0 +1,45 @@
+name: Migrations
+
+on:
+  push:
+    branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: migrations-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Migrations made by the EF tool
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The check reads when each migration was committed, and the merge base with the target branch.
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.0
+
+      - name: Test the check
+        run: node --test scripts/check-migrations.test.mjs
+
+      # Migrations new since the merge base, in each provider's folder: a Designer file, an id not after its commit,
+      # sorting after the rest; none gone. A push without a "before" (a new branch) checks HEAD's own commit.
+      - name: Check new migrations
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          node scripts/check-migrations.mjs --dir Headhunter.Database/Migrations --base "$BASE"
+          node scripts/check-migrations.mjs --dir Headhunter.Migrations.Postgres/Migrations --base "$BASE"
