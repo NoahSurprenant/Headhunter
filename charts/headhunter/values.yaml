@@ -226,7 +226,7 @@ mssql:
   # (10001); with a read-only root filesystem they live there.
   initImage:
     repository: docker.io/library/busybox
-    tag: 1.38@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+    tag: 1.38@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
     pullPolicy: IfNotPresent
   podSecurityContext:
     seccompProfile:
@@ -252,7 +252,7 @@ postgres:
     repository: docker.io/library/postgres
     # Pinned by digest so a restart can't upgrade PostgreSQL: a major version needs a dump and restore. 18 or
     # later: the app's case-insensitive collation is nondeterministic, and LIKE on it needs 18.
-    tag: 18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    tag: 18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
     digest: ""
     pullPolicy: IfNotPresent
   # The administrator's password (the user is database.user, postgres unless set). secretName empty: secret.name.
@@ -332,7 +332,7 @@ sqlExporter:
   enabled: false
   image:
     repository: docker.io/burningalchemist/sql_exporter
-    tag: 0.25.0@sha256:1f97b7fb15e139eeb4e0d2d32b015dce0957e9d4a70868e1646b92051c1054ff
+    tag: 0.25.1@sha256:21cf06c86f50b742ba43e2230d7c7f01c528a730ac8ce144cc0e007c3f43c83c
     digest: ""
     pullPolicy: IfNotPresent
   # The login. Empty: database.user and its password. It needs VIEW SERVER STATE and VIEW ANY
